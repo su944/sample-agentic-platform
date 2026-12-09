@@ -2,7 +2,7 @@ import os
 import boto3
 from sqlalchemy import Engine, create_engine, event
 import urllib.parse
-from enum import Enum, auto
+from enum import Enum
 from dataclasses import dataclass
 from typing import Optional, Dict, Any
 import logging
@@ -18,6 +18,7 @@ if not logger.handlers:
 class EnvironmentType(Enum):
     """Environment types for database connections"""
     LOCAL = "local"
+    AGENTCORE = "agentcore"
     DEVELOPMENT = "dev"
     STAGING = "staging" 
     PRODUCTION = "prod"

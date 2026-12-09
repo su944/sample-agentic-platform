@@ -213,8 +213,8 @@ class TestRetrieveController:
     
     @patch('agentic_platform.service.retrieval_gateway.api.retrieve_controller.VectorSearchClient.retrieve')
     @patch('builtins.print')  # Mock print to avoid console output during tests
-    def test_retrieve_prints_response(self, mock_print, mock_vector_search):
-        """Test that controller prints the response for debugging"""
+    def test_retrieve_does_not_print_response(self, mock_print, mock_vector_search):
+        """Retrieved content must not appear on stdout."""
         # Setup mock response
         mock_response = VectorSearchResponse(results=[], guardrail_action=None)
         mock_vector_search.return_value = mock_response
@@ -226,5 +226,5 @@ class TestRetrieveController:
         # Call controller
         RetrieveController.retrieve(request)
         
-        # Verify print was called with response
-        mock_print.assert_called_once_with(f"Response: {mock_response}") 
+        # Retrieved content may contain private data.
+        mock_print.assert_not_called()

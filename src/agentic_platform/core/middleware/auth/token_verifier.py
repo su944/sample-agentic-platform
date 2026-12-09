@@ -16,16 +16,21 @@ class TokenVerifier(ABC):
         pass
 
 class CognitoTokenVerifier(TokenVerifier):
-    def __init__(self):
+    def __init__(self, require_access_token: bool = False):
         '''
         Initialize the CognitoTokenVerifier
 
         PyJWKCLient automatically caches the JWKS set.
         '''
-        self.jwks_url = f'https://cognito-idp.{REGION}.amazonaws.com/{USER_POOL_ID}/.well-known/jwks.json'
+        self.issuer = f'https://cognito-idp.{REGION}.amazonaws.com/{USER_POOL_ID}'
+        self.jwks_url = f'{self.issuer}/.well-known/jwks.json'
+        self.require_access_token = require_access_token
+        self.issuer_configured = bool(REGION and USER_POOL_ID)
         self.jwks_client = jwt.PyJWKClient(self.jwks_url)
 
     def validate_token(self, token) -> Optional[Any]:
+        if self.require_access_token and not self.issuer_configured:
+            raise HTTPException(status_code=503, detail="Cognito tenant authentication is not configured")
         try:
             # PyJWKClient automatically fetches the key matching the token's kid
             signing_key = self.jwks_client.get_signing_key_from_jwt(token)
@@ -35,18 +40,24 @@ class CognitoTokenVerifier(TokenVerifier):
                 token,
                 signing_key.key,
                 algorithms=["RS256"],  # Specify the algorithms you expect
-                options={"verify_aud": False}  # Customize verification options as needed
+                issuer=self.issuer if self.require_access_token else None,
+                options={
+                    "verify_aud": False,  # Client ID is checked by CognitoTokenAuthConverter.
+                    "require": ["exp", "iss", "token_use", "client_id"] if self.require_access_token else [],
+                },
             )
+            if self.require_access_token and payload["token_use"] != "access":
+                raise HTTPException(status_code=401, detail="Cognito access token required")
             return payload
         except PyJWKClientError as e:
             # Handle JWKS client errors (e.g., key not found)
-            logger.error(f"JWKS client error: {e}")
+            logger.warning("Cognito signing key unavailable", extra={"error_type": type(e).__name__})
             raise HTTPException(status_code=401, detail="Invalid authentication token")
         except InvalidKeyError as e:
             # Handle key validation errors
-            logger.error(f"Invalid key error: {e}")
+            logger.warning("Invalid Cognito signing key", extra={"error_type": type(e).__name__})
             raise HTTPException(status_code=401, detail="Invalid token signature")
         except jwt.PyJWTError as e:
             # Handle general JWT errors
-            logger.error(f"JWT validation error: {e}")
-            raise HTTPException(status_code=401, detail=str(e))
+            logger.warning("Cognito token validation failed", extra={"error_type": type(e).__name__})
+            raise HTTPException(status_code=401, detail="Invalid authentication token")

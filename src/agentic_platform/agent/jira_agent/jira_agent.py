@@ -1,17 +1,20 @@
 """Jira Agent implementation using Strands with MCP Knowledge Base integration."""
 
+from contextlib import aclosing
 import logging
 import os
 from typing import AsyncGenerator
 
 from mcp import stdio_client, StdioServerParameters
 from strands import Agent
-from strands.models import BedrockModel
+from agentic_platform.core.quota.strands_models import QuotaBedrockModel
 from strands.tools.mcp import MCPClient
 
 from agentic_platform.core.models.api_models import AgenticRequest, AgenticResponse
 from agentic_platform.core.models.memory_models import Message, TextContent
-from agentic_platform.core.models.streaming_models import StreamEvent
+from agentic_platform.core.models.streaming_models import ErrorEvent, StreamEvent
+from agentic_platform.core.budget.ledger import BudgetExceeded, BudgetUnavailable
+from agentic_platform.core.quota.store import QuotaExceeded, QuotaUnavailable
 from agentic_platform.core.converter.strands_converters import StrandsStreamingConverter
 from agentic_platform.core.models.model_config import SONNET_MODEL_ID
 from agentic_platform.agent.jira_agent.jira_prompt import JiraPrompt
@@ -26,7 +29,7 @@ class StrandsJiraAgent:
         """Initialize the agent with Strands framework and MCP client."""
 
         # Use Bedrock directly for local testing
-        self.model = BedrockModel(
+        self.model = QuotaBedrockModel(
             model_id=SONNET_MODEL_ID,
             region_name=os.getenv("AWS_REGION", "us-east-1")
         )
@@ -84,12 +87,16 @@ class StrandsJiraAgent:
                     system_prompt=self.prompt.system_prompt,
                     tools=tools
                 )
-                async for event in agent.stream_async(text_content.text):
-                    platform_events = converter.convert_chunks_to_events(event)
-                    for platform_event in platform_events:
-                        yield platform_event
-
+                async with aclosing(agent.stream_async(text_content.text)) as stream:
+                    async for event in stream:
+                        platform_events = converter.convert_chunks_to_events(event)
+                        for platform_event in platform_events:
+                            yield platform_event
+        except (QuotaExceeded, QuotaUnavailable, BudgetExceeded, BudgetUnavailable) as error:
+            metadata = {"status_code": error.status_code}
+            if isinstance(error, (QuotaExceeded, BudgetExceeded)):
+                metadata["retry_after"] = error.retry_after
+            yield ErrorEvent(session_id=request.session_id, error=error.detail, metadata=metadata)
         except Exception as e:
             logger.error(f"Error in streaming: {e}")
-            from agentic_platform.core.models.streaming_models import ErrorEvent
             yield ErrorEvent(session_id=request.session_id, error=str(e))

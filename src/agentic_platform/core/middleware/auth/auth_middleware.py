@@ -1,7 +1,8 @@
 # src/agentic_platform/core/middleware/auth/auth_middleware.py
-from typing import Callable, List, TypeVar, Awaitable, Optional, Dict, Any, Tuple
+from typing import Callable, List, TypeVar, Awaitable, Optional
 from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi import Request, Response, HTTPException
+from starlette.responses import JSONResponse
 from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_500_INTERNAL_SERVER_ERROR
 from starlette.types import ASGIApp
 import logging  
@@ -17,16 +18,17 @@ logger = logging.getLogger(__name__)
 class AuthMiddleware(BaseHTTPMiddleware):
     """Authentication middleware supporting both user and M2M authentication"""
     
-    def __init__(self, app: T, excluded_paths: Optional[List[str]] = None):
+    def __init__(self, app: T, excluded_paths: Optional[List[str]] = None, require_verified_auth: bool = False):
         super().__init__(app)
         self.excluded_paths = excluded_paths or ["/health", "/docs", "/openapi.json"]
-        self.token_verifier: TokenVerifier = CognitoTokenVerifier()
+        self.require_verified_auth = require_verified_auth
+        self.token_verifier: TokenVerifier = CognitoTokenVerifier(require_access_token=require_verified_auth)
         self.token_auth_converter: TokenAuthConverter = CognitoTokenAuthConverter()
     
     def is_path_excluded(self, path: str) -> bool:
         """Check if a path is excluded from authentication."""
         for excluded_path in self.excluded_paths:
-            if path == excluded_path or path.startswith(excluded_path):
+            if path == excluded_path or (not self.require_verified_auth and path.startswith(excluded_path)):
                 return True
         return False
     
@@ -103,7 +105,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         
         # Skip authentication entirely for local environment (integration testing)
         environment = os.getenv("ENVIRONMENT", "").lower()
-        if environment == "local":
+        if environment == "local" and not self.require_verified_auth:
             logger.info("Skipping authentication for local environment")
             # Create a mock auth result for local testing
             from agentic_platform.core.models.auth_models import AgenticPlatformAuth, UserAuth
@@ -120,14 +122,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
             self.store_auth_result(request, mock_auth)
             return await call_next(request)
         
-        # Check that auth is properly configured
-        self.check_auth_configuration()
-        
-        # Authenticate the request
-        auth_result: AgenticPlatformAuth = self.authenticate_request(request)
-        
-        # Store the result in request state
+        try:
+            self.check_auth_configuration()
+            auth_result = self.authenticate_request(request)
+            if auth_result is None:
+                raise HTTPException(status_code=HTTP_401_UNAUTHORIZED, detail="Unsupported authentication client")
+        except HTTPException as error:
+            return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=error.headers)
+
         self.store_auth_result(request, auth_result)
-            
-        # Continue with the request - authentication successful
         return await call_next(request)

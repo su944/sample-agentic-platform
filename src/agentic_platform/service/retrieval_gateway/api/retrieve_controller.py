@@ -7,5 +7,4 @@ class RetrieveController:
     @classmethod
     def retrieve(cls, request: RetrieveRequest) -> RetrieveResponse:
         response: VectorSearchResponse = VectorSearchClient.retrieve(request.vectorsearch_request)
-        print(f"Response: {response}")
         return RetrieveResponse(vectorsearch_results=response)

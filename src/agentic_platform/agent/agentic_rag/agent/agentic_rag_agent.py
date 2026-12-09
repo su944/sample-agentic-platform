@@ -1,15 +1,17 @@
 """Agentic RAG Agent implementation using Strands."""
 
-import os
+from contextlib import aclosing
 import logging
 from typing import AsyncGenerator
 
 from strands import Agent
-from strands.models.litellm import OpenAIModel
+from agentic_platform.core.quota.strands_models import QuotaOpenAIModel
 
 from agentic_platform.core.models.api_models import AgenticRequest, AgenticResponse
 from agentic_platform.core.models.memory_models import Message, TextContent
-from agentic_platform.core.models.streaming_models import StreamEvent
+from agentic_platform.core.models.streaming_models import ErrorEvent, StreamEvent
+from agentic_platform.core.budget.ledger import BudgetExceeded, BudgetUnavailable
+from agentic_platform.core.quota.store import QuotaExceeded, QuotaUnavailable
 from agentic_platform.core.converter.strands_converters import StrandsStreamingConverter
 from agentic_platform.core.client.llm_gateway.llm_gateway_client import LLMGatewayClient, LiteLLMClientInfo
 from agentic_platform.agent.agentic_rag.prompt.agentic_rag_prompt import AgenticRagPrompt
@@ -27,7 +29,7 @@ class StrandsAgenticRagAgent:
 
         litellm_info: LiteLLMClientInfo = LLMGatewayClient.get_client_info()
 
-        self.model = OpenAIModel(
+        self.model = QuotaOpenAIModel(
             model_id=SONNET_LITELLM_MODEL_ID,
             client_args={
                 "api_key": litellm_info.api_key,
@@ -70,17 +72,22 @@ class StrandsAgenticRagAgent:
         text_content = request.message.get_text_content()
         
         try:
-            async for event in self.agent.stream_async(text_content.text):
-                # Convert Strands event to platform StreamEvents (can be multiple)
-                platform_events = converter.convert_chunks_to_events(event)
-                
-                # Yield each event
-                for platform_event in platform_events:
-                    yield platform_event
+            async with aclosing(self.agent.stream_async(text_content.text)) as stream:
+                async for event in stream:
+                    # Convert Strands event to platform StreamEvents (can be multiple)
+                    platform_events = converter.convert_chunks_to_events(event)
                     
+                    # Yield each event
+                    for platform_event in platform_events:
+                        yield platform_event
+
+        except (QuotaExceeded, QuotaUnavailable, BudgetExceeded, BudgetUnavailable) as error:
+            metadata = {"status_code": error.status_code}
+            if isinstance(error, (QuotaExceeded, BudgetExceeded)):
+                metadata["retry_after"] = error.retry_after
+            yield ErrorEvent(session_id=request.session_id, error=error.detail, metadata=metadata)
         except Exception as e:
             logger.error(f"Error in streaming: {e}")
-            from agentic_platform.core.models.streaming_models import ErrorEvent
             error_event = ErrorEvent(
                 session_id=request.session_id,
                 error=str(e)

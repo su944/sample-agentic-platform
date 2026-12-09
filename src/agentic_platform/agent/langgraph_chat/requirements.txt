@@ -7,3 +7,7 @@ cryptography>=44.0.2
 pydantic>=2.10.6
 openai
 litellm>=1.66.2
+
+# PostgreSQL tenant membership lookup
+sqlalchemy>=2.0.40
+psycopg2-binary>=2.9.10

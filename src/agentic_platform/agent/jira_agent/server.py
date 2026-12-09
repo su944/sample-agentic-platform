@@ -1,10 +1,10 @@
 """FastAPI server for the Jira Agent."""
 
+from contextlib import aclosing
 import json
 import logging
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
-from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
 from agentic_platform.core.middleware.configure_middleware import configuration_server_middleware
@@ -13,15 +13,15 @@ from agentic_platform.core.decorator.api_error_decorator import handle_exception
 from agentic_platform.agent.jira_agent import jira_controller
 
 # Configure logging
-logging.basicConfig(level=logging.DEBUG)
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.DEBUG)
+logger.setLevel(logging.INFO)
 
 # Initialize FastAPI app
 app = FastAPI(title="Jira Agent")
 
 # Configure middleware
-configuration_server_middleware(app, path_prefix="/api/jira-agent")
+configuration_server_middleware(app, path_prefix="/api/jira-agent", execution_paths=("/invocations", "/invoke", "/stream"), tenant_blocked_paths=("/invocations", "/invoke", "/stream"))
 
 @app.post("/invocations", response_model=AgenticResponse)
 @app.post("/invoke", response_model=AgenticResponse)
@@ -42,18 +42,19 @@ async def stream(request: AgenticRequest) -> StreamingResponse:
     async def event_generator():
         """Convert StreamEvent objects to SSE format with event names."""
         try:
-            async for stream_event in jira_controller.create_stream(request):
-                # Convert StreamEvent to SSE format with event name
-                event_data = stream_event.model_dump(mode='json')
-                event_type = stream_event.type.value  # Get the enum value
-                sse_line = f"event: {event_type}\ndata: {json.dumps(event_data)}\n\n"
-                yield sse_line
+            async with aclosing(jira_controller.create_stream(request)) as stream:
+                async for stream_event in stream:
+                    # Convert StreamEvent to SSE format with event name
+                    event_data = stream_event.model_dump(mode='json')
+                    event_type = stream_event.type.value  # Get the enum value
+                    sse_line = f"event: {event_type}\ndata: {json.dumps(event_data)}\n\n"
+                    yield sse_line
         except Exception as e:
-            logger.error(f"Error in streaming: {e}")
+            logger.error("Agent streaming failed", extra={"error_type": type(e).__name__})
             error_data = {
                 "type": "error",
                 "session_id": request.session_id,
-                "error": str(e)
+                "error": "Agent streaming failed"
             }
             yield f"event: error\ndata: {json.dumps(error_data)}\n\n"
 

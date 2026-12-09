@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from starlette.concurrency import run_in_threadpool
 import uvicorn
 
 from agentic_platform.core.middleware.configure_middleware import configuration_server_middleware
@@ -14,7 +15,7 @@ logger.setLevel(logging.INFO)
 app = FastAPI(title="LangGraph Chat API",)
 
 # Essential middleware.
-configuration_server_middleware(app,path_prefix="/api/langgraph-chat")
+configuration_server_middleware(app,path_prefix="/api/langgraph-chat", execution_paths=("/invocations", "/chat"))
 
 # Essential endpoints
 @app.post("/invocations", response_model=AgenticResponse)
@@ -25,7 +26,7 @@ async def chat(request: AgenticRequest) -> AgenticResponse:
     Chat with the LangGraph chat agent.
     Keep this app server very thin and push all logic to the controller.
     """
-    return ChatController.chat(request)
+    return await run_in_threadpool(ChatController.chat, request)
 
 @app.get("/health")
 @app.get("/ping")

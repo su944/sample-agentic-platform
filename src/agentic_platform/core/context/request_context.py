@@ -3,10 +3,12 @@ import contextvars
 from typing import Optional
 
 from agentic_platform.core.models.auth_models import AgenticPlatformAuth
+from agentic_platform.core.tenant.models import TenantContext
 
 # Context variables to store request-specific data
 auth_token_var = contextvars.ContextVar('auth_token', default=None)
-auth_context_var = contextvars.ContextVar('auth_context', default=None)
+auth_context_var: contextvars.ContextVar[AgenticPlatformAuth | None] = contextvars.ContextVar('auth_context', default=None)
+tenant_context_var: contextvars.ContextVar[TenantContext | None] = contextvars.ContextVar('tenant_context', default=None)
 
 def set_auth_token(token: str) -> None:
     """Set the current request's auth token"""
@@ -23,3 +25,8 @@ def set_auth_context(context: AgenticPlatformAuth) -> None:
 def get_auth_context() -> Optional[AgenticPlatformAuth]:
     """Get the current request's auth context"""
     return auth_context_var.get()
+
+
+def get_tenant_context() -> TenantContext | None:
+    """Return the tenant verified for the current request."""
+    return tenant_context_var.get()

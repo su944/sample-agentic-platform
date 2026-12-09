@@ -1,6 +1,6 @@
 from fastapi import HTTPException, status
 
-from agentic_platform.core.context.request_context import get_auth_context
+from agentic_platform.core.context.request_context import get_auth_context, get_tenant_context
 from agentic_platform.core.models.auth_models import AgenticPlatformAuth
 
 
@@ -18,4 +18,7 @@ def get_caller_user_id() -> str:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="An authenticated user is required to access memory",
         )
+    tenant = get_tenant_context()
+    if tenant is not None and tenant.user_id != auth.user.user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant caller mismatch")
     return auth.user.user_id

@@ -6,7 +6,9 @@ from agentic_platform.core.models.memory_models import (
     GetMemoriesRequest,
     GetMemoriesResponse,
     CreateMemoryRequest,
-    CreateMemoryResponse
+    CreateMemoryResponse,
+    DeleteMemoryRequest,
+    DeleteMemoryResponse,
 )
 
 from agentic_platform.service.memory_gateway.client.memory.pg_memory_client import PGMemoryClient
@@ -38,3 +40,7 @@ class MemoryClient:
     @classmethod
     def create_memory(cls, request: CreateMemoryRequest) -> CreateMemoryResponse:
         return cls._get_provider().create_memory(request)
+
+    @classmethod
+    def delete_memory(cls, request: DeleteMemoryRequest, user_id: str) -> DeleteMemoryResponse:
+        return cls._get_provider().delete_memory(request, user_id)

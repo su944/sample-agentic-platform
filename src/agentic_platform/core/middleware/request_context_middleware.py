@@ -1,54 +1,68 @@
-# src/agentic_platform/core/middleware/context_middleware.py
-from typing import Callable, TypeVar, Awaitable
-from starlette.middleware.base import BaseHTTPMiddleware
-from fastapi import Request, Response
-from starlette.types import ASGIApp
+"""Bind authentication and verified tenant context for an entire HTTP response."""
+
 import logging
 
-from agentic_platform.core.context.request_context import set_auth_token, set_auth_context
-from agentic_platform.core.models.auth_models import AgenticPlatformAuth
+from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-T = TypeVar('T', bound=ASGIApp)
+from agentic_platform.core.context.request_context import auth_context_var, auth_token_var, tenant_context_var
+from agentic_platform.core.tenant.service import authorize_tenant
 
 logger = logging.getLogger(__name__)
+TENANT_EXEMPT_PATHS = frozenset({"/health", "/ping", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 
-class RequestContextMiddleware(BaseHTTPMiddleware):
-    """
-    Middleware that stores authentication information in context variables.
-    
-    This middleware should be placed after AuthMiddleware to access the
-    authentication results stored in request.state.
-    
-    It provides a clean way to access authentication data from any part of the 
-    application without passing it explicitly through function calls.
-    """
-    
-    def __init__(self, app: T):
-        super().__init__(app)
-    
-    async def dispatch(
-        self, 
-        request: Request, 
-        call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        """
-        Store authentication information in context variables if available.
-        """
-        # Check if we have auth information from a previous middleware
-        if hasattr(request.state, 'auth'):
-            # Get the auth info from request state
-            auth: AgenticPlatformAuth = request.state.auth
-            
-            # Store in context variable for access from anywhere
-            set_auth_context(auth)
-            
-            # If there's a token in the headers, store that too
-            auth_header = request.headers.get("Authorization", "")
-            if auth_header and auth_header.startswith("Bearer "):
-                token = auth_header.split(" ")[1]
-                set_auth_token(token)
-                logger.debug("Auth token stored in context")
-        
-        # Continue with the request
-        response: Response = await call_next(request)
-        return response
+
+class RequestContextMiddleware:
+    """Propagate request-local auth, including while an SSE stream is open."""
+
+    def __init__(self, app: ASGIApp, tenant_enabled: bool = False, blocked_paths: tuple[str, ...] = ()):
+        self.app = app
+        self.tenant_enabled = tenant_enabled
+        self.blocked_paths = frozenset(blocked_paths)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope)
+        auth = getattr(request.state, "auth", None)
+        tenant = None
+        selections = request.headers.getlist("X-Tenant-ID")
+        if not self.tenant_enabled and selections:
+            await JSONResponse(
+                {"detail": "Tenant authorization is disabled on this service"}, status_code=403
+            )(scope, receive, send)
+            return
+        if self.tenant_enabled and request.method != "OPTIONS" and request.url.path not in TENANT_EXEMPT_PATHS:
+            try:
+                tenant = await run_in_threadpool(authorize_tenant, auth, selections)
+            except HTTPException as error:
+                await JSONResponse({"detail": error.detail}, status_code=error.status_code)(scope, receive, send)
+                return
+            except (SQLAlchemyError, RuntimeError):
+                logger.error("Tenant authorization repository unavailable")
+                await JSONResponse({"detail": "Tenant authorization unavailable"}, status_code=503)(scope, receive, send)
+                return
+
+        if tenant is not None and scope["path"] in self.blocked_paths:
+            await JSONResponse(
+                {"detail": "This service does not have tenant-scoped data access"}, status_code=403
+            )(scope, receive, send)
+            return
+
+        header = request.headers.get("Authorization", "").split()
+        bearer = header[1] if auth is not None and len(header) == 2 and header[0].lower() == "bearer" else None
+        auth_reset = auth_context_var.set(auth)
+        bearer_reset = auth_token_var.set(bearer)
+        tenant_reset = tenant_context_var.set(tenant)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            tenant_context_var.reset(tenant_reset)
+            auth_token_var.reset(bearer_reset)
+            auth_context_var.reset(auth_reset)

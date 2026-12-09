@@ -1,7 +1,8 @@
 import os
 import requests
 from agentic_platform.core.models.vectordb_models import VectorSearchRequest, VectorSearchResponse
-from agentic_platform.core.context.request_context import get_auth_token
+from agentic_platform.core.context.request_context import get_auth_token, get_tenant_context
+from fastapi import HTTPException
 RETRIEVAL_GATEWAY_URL = os.getenv("RETRIEVAL_GATEWAY_ENDPOINT")
 DEFAULT_TIMEOUT = 7  # Default timeout in seconds
 
@@ -21,6 +22,8 @@ class RetrievalGatewayClient:
     
     @classmethod
     def retrieve(cls, request: VectorSearchRequest) -> VectorSearchResponse:
+        if get_tenant_context() is not None:
+            raise HTTPException(status_code=403, detail="Retrieval has no tenant-scoped knowledge base")
         headers = cls._get_auth_headers()
         response = requests.post(
             f"{RETRIEVAL_GATEWAY_URL}/retrieve", 

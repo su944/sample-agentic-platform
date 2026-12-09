@@ -1,8 +1,10 @@
 """
 Strands agent service for AWS Glue and Athena.
 """
+from contextlib import aclosing
 from strands import Agent
-from typing import Dict, Any, Optional, Generator
+from agentic_platform.core.quota.strands_models import QuotaBedrockModel
+from typing import Dict, Any, Optional, AsyncGenerator
 
 from agentic_platform.core.converter.strands_converters import StrandsStreamingConverter
 
@@ -54,7 +56,7 @@ class StrandsGlueAthenaAgent:
             model_id: The model ID to use for the agent
         """
         self.agent = Agent(
-            model=model_id,  # Using model ID directly will use Bedrock by default
+            model=QuotaBedrockModel(model_id=model_id),
             system_prompt=SYSTEM_PROMPT,
             tools=[
                 search_glue_catalog,
@@ -100,7 +102,7 @@ class StrandsGlueAthenaAgent:
             "tool_outputs": getattr(response, "tool_outputs", [])
         }
         
-    def stream_message(self, message: str, session_id: Optional[str] = None) -> Generator[Dict[str, Any], None, None]:
+    async def stream_message(self, message: str, session_id: Optional[str] = None) -> AsyncGenerator[Dict[str, Any], None]:
         """
         Stream a response to a user message.
         
@@ -114,11 +116,7 @@ class StrandsGlueAthenaAgent:
         # Create a streaming converter for this session
         converter = StrandsStreamingConverter(session_id=session_id or "")
         
-        # Stream the message with the Strands agent
-        for chunk in self.agent.stream(message):
-            # Convert the Strands chunk to platform events
-            events = converter.convert_chunks_to_events(chunk)
-            
-            # Yield each event as a separate chunk
-            for event in events:
-                yield event.model_dump()
+        async with aclosing(self.agent.stream_async(message)) as stream:
+            async for chunk in stream:
+                for event in converter.convert_chunks_to_events(chunk):
+                    yield event.model_dump(mode="json")

@@ -1,5 +1,4 @@
 import boto3
-from botocore.auth import UNSIGNED_PAYLOAD
 from botocore.config import Config
 import botocore
 import json
@@ -10,7 +9,9 @@ from agentic_platform.core.models.llm_models import LLMResponse, LLMRequest
 from agentic_platform.core.models.embedding_models import EmbedRequest, EmbedResponse
 from agentic_platform.core.converter.llm_request_converters import ConverseRequestConverter
 from agentic_platform.core.converter.llm_response_converters import ConverseResponseConverter
-from agentic_platform.core.context.request_context import get_auth_token
+from agentic_platform.core.context.request_context import get_auth_token, get_tenant_context
+from agentic_platform.core.budget.ledger import BudgetUnavailable, ModelCall
+from agentic_platform.core.quota.model_usage import accounting
 
 # This is our internal DNS name for the LLM Gateway.
 BEDROCK_GATEWAY_ENDPOINT = os.getenv('LLM_GATEWAY_ENDPOINT')
@@ -75,6 +76,8 @@ class BedrockGatewayClient:
         Useful for plumbing into open source frameworks. You can generally always set a client in their constructors.
         Since this is just a boto3 client, instantiate the bedrock gateway client and then you're good to go.
         '''
+        if get_tenant_context() is not None:
+            raise BudgetUnavailable()
         return self.client
 
     def chat_invoke(self, request: LLMRequest) -> LLMResponse:
@@ -84,8 +87,11 @@ class BedrockGatewayClient:
         It's much easier to refactor this interface than it is to refactor your entire code base if APIs change, etc..
         '''
         kwargs: Dict[str, Any] = ConverseRequestConverter.convert_llm_request(request)
-        converse_response: Dict[str, Any] = self.client.converse(**kwargs)
-        return ConverseResponseConverter.to_llm_response(converse_response)
+        with accounting(ModelCall("bedrock", request.model_id)) as usage:
+            converse_response: Dict[str, Any] = self.client.converse(**kwargs)
+            usage.observe_reference(converse_response.get("ResponseMetadata", {}).get("RequestId"))
+            usage.observe(converse_response.get("usage"))
+            return ConverseResponseConverter.to_llm_response(converse_response)
     
     def embed_invoke(self, request: EmbedRequest) -> EmbedResponse:
         '''
@@ -101,14 +107,9 @@ class BedrockGatewayClient:
         body = json.dumps(request_body)
         
         # Call the InvokeModel API with the embedding model
-        response = self.client.invoke_model(
-            modelId=request.model_id,
-            body=body
-        )
-        
-        # Parse the response
-        response_body = json.loads(response['body'].read())
-        embedding = response_body.get('embedding', [])
-        
-        # Return the embedding response
-        return EmbedResponse(embedding=embedding)
+        with accounting(ModelCall("bedrock", request.model_id, "embedding")) as usage:
+            response = self.client.invoke_model(modelId=request.model_id, body=body)
+            usage.observe_reference(response.get("ResponseMetadata", {}).get("RequestId"))
+            response_body = json.loads(response["body"].read())
+            usage.observe({"inputTokens": response_body.get("inputTextTokenCount")}, embedding=True)
+            return EmbedResponse(embedding=response_body.get("embedding", []))

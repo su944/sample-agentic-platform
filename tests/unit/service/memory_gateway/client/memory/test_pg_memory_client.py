@@ -1,18 +1,15 @@
 import pytest
-from unittest.mock import patch, MagicMock, call
+from unittest.mock import patch, MagicMock
 import uuid
-import json
 from datetime import datetime
 
 from agentic_platform.core.models.memory_models import (
     GetSessionContextRequest, GetSessionContextResponse, SessionContext,
     UpsertSessionContextRequest, UpsertSessionContextResponse,
-    GetMemoriesRequest, GetMemoriesResponse, Memory,
-    CreateMemoryRequest, CreateMemoryResponse
+    GetMemoriesRequest, GetMemoriesResponse, CreateMemoryRequest, CreateMemoryResponse
 )
 from agentic_platform.service.memory_gateway.client.memory.pg_memory_client import PGMemoryClient
 
-@patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.MEMORY_TABLE')
 class TestPGMemoryClient:
     """Test PGMemoryClient - database interaction methods"""
     
@@ -35,18 +32,8 @@ class TestPGMemoryClient:
             session_metadata={"key": "value"}
         )
 
-        # Create a mock memory table structure to avoid Vector column issues
-        self.mock_memory_table = MagicMock()
-        self.mock_memory_table.c = MagicMock()
-        self.mock_memory_table.c.session_id = MagicMock()
-        self.mock_memory_table.c.user_id = MagicMock()
-        self.mock_memory_table.c.agent_id = MagicMock()
-        self.mock_memory_table.c.content = MagicMock()
-        self.mock_memory_table.c.created_at = MagicMock()
-        self.mock_memory_table.c.memory_type = MagicMock()
-
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.read_db')
-    def test_get_session_context_by_session_id(self, mock_read_db, mock_memory_table):
+    def test_get_session_context_by_session_id(self, mock_read_db):
         """Test getting session context by session_id"""
         # Setup mock database response
         mock_conn = MagicMock()
@@ -85,7 +72,7 @@ class TestPGMemoryClient:
         mock_conn.execute.assert_called_once()
 
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.read_db')
-    def test_get_session_context_by_user_id(self, mock_read_db, mock_memory_table):
+    def test_get_session_context_by_user_id(self, mock_read_db):
         """Test getting session context by user_id"""
         # Setup mock database response
         mock_conn = MagicMock()
@@ -123,7 +110,7 @@ class TestPGMemoryClient:
         mock_conn.execute.assert_called_once()
 
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.write_db')
-    def test_upsert_session_context_new_session(self, mock_write_db, mock_memory_table):
+    def test_upsert_session_context_new_session(self, mock_write_db):
         """Test upserting a new session context"""
         # Setup mock database connection
         mock_conn = MagicMock()
@@ -146,7 +133,7 @@ class TestPGMemoryClient:
         mock_conn.commit.assert_called_once()
 
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.write_db')
-    def test_upsert_session_context_update_is_restricted_to_owner(self, mock_write_db, mock_memory_table):
+    def test_upsert_session_context_update_is_restricted_to_owner(self, mock_write_db):
         """The ON CONFLICT update only applies to rows owned by the same user_id"""
         from sqlalchemy.dialects import postgresql
 
@@ -161,12 +148,12 @@ class TestPGMemoryClient:
         stmt = mock_conn.execute.call_args.args[0]
         compiled = stmt.compile(dialect=postgresql.dialect())
         sql = str(compiled)
-        assert "ON CONFLICT (session_id) DO UPDATE" in sql
+        assert "ON CONFLICT (session_id) WHERE tenant_id IS NULL DO UPDATE" in sql
         assert "WHERE session_context.user_id = " in sql
         assert self.sample_user_id in compiled.params.values()
 
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.write_db')
-    def test_upsert_session_context_owned_by_another_user_raises(self, mock_write_db, mock_memory_table):
+    def test_upsert_session_context_owned_by_another_user_raises(self, mock_write_db):
         """No row affected (conflict with another user's session) -> PermissionError, no commit"""
         mock_conn = MagicMock()
         mock_conn.execute.return_value.rowcount = 0
@@ -180,16 +167,9 @@ class TestPGMemoryClient:
         mock_conn.rollback.assert_called_once()
         mock_conn.commit.assert_not_called()
 
-    @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.select')
-    @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.desc')
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.read_db')
-    def test_get_memories_by_session_id(self, mock_read_db, mock_desc, mock_select, mock_memory_table):
+    def test_get_memories_by_session_id(self, mock_read_db):
         """Test getting memories by session_id"""
-        # Setup mock select to return the mocked memory table
-        mock_select.return_value = MagicMock()
-        mock_memory_table.return_value = self.mock_memory_table
-        mock_desc.return_value = MagicMock()  # Mock the desc function
-        
         # Setup mock database response
         mock_conn = MagicMock()
         mock_read_db.connect.return_value.__enter__.return_value = mock_conn
@@ -224,16 +204,9 @@ class TestPGMemoryClient:
         mock_read_db.connect.assert_called_once()
         mock_conn.execute.assert_called_once()
 
-    @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.select')
-    @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.desc')
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.read_db')
-    def test_get_memories_with_embedding_similarity(self, mock_read_db, mock_desc, mock_select, mock_memory_table):
+    def test_get_memories_with_embedding_similarity(self, mock_read_db):
         """Test getting memories with embedding similarity search"""
-        # Setup mock select to return the mocked memory table
-        mock_select.return_value = MagicMock()
-        mock_memory_table.return_value = self.mock_memory_table
-        mock_desc.return_value = MagicMock()  # Mock the desc function
-        
         # Setup mock database response
         mock_conn = MagicMock()
         mock_read_db.connect.return_value.__enter__.return_value = mock_conn
@@ -272,14 +245,41 @@ class TestPGMemoryClient:
         mock_read_db.connect.assert_called_once()
         mock_conn.execute.assert_called_once()
 
+    @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.read_db')
+    def test_similarity_query_keeps_tenant_and_caller_predicates(self, mock_read_db, monkeypatch):
+        from sqlalchemy import Text
+        from sqlalchemy.dialects import postgresql
+        from agentic_platform.service.memory_gateway.client.memory.pg_memory_client import MEMORY_TABLE
+        from agentic_platform.core.context.request_context import tenant_context_var
+        from agentic_platform.core.tenant.models import TenantContext, TenantRole
+
+        # The root test harness mocks pgvector itself. Give the selected
+        # embedding column a real SQLAlchemy type for compilation.
+        monkeypatch.setattr(MEMORY_TABLE.c.embedding, "type", Text())
+        conn = mock_read_db.connect.return_value.__enter__.return_value
+        conn.execute.return_value = []
+        tenant = TenantContext(uuid.uuid4(), self.sample_user_id, TenantRole.MEMBER)
+        reset = tenant_context_var.set(tenant)
+        try:
+            PGMemoryClient.get_memories(GetMemoriesRequest(
+                session_id=self.sample_session_id, user_id="spoofed", embedding=[0.1] * 1024,
+            ))
+        finally:
+            tenant_context_var.reset(reset)
+        stmt = conn.execute.call_args.args[0].compile(dialect=postgresql.dialect())
+        assert "<=>" in str(stmt)
+        assert "memory.tenant_id =" in str(stmt)
+        assert "memory.user_id =" in str(stmt)
+        assert tenant.tenant_id in stmt.params.values()
+        assert self.sample_user_id in stmt.params.values()
+        assert "spoofed" not in stmt.params.values()
+
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.insert')
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.write_db')
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.LLMGatewayClient')
-    @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.get_auth_token')
-    def test_create_memory_success(self, mock_get_auth_token, mock_llm_client, mock_write_db, mock_insert, mock_memory_table):
+    def test_create_memory_success(self, mock_llm_client, mock_write_db, mock_insert):
         """Test successful memory creation"""
         # Setup mocks
-        mock_get_auth_token.return_value = "test-token"
         mock_conn = MagicMock()
         mock_write_db.connect.return_value.__enter__.return_value = mock_conn
         
@@ -325,7 +325,7 @@ class TestPGMemoryClient:
         mock_conn.commit.assert_called_once()
 
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.read_db')
-    def test_get_session_context_empty_result(self, mock_read_db, mock_memory_table):
+    def test_get_session_context_empty_result(self, mock_read_db):
         """Test getting session context when no results found"""
         # Setup mock database response with empty result
         mock_conn = MagicMock()
@@ -346,7 +346,7 @@ class TestPGMemoryClient:
         mock_read_db.connect.assert_called_once()
         mock_conn.execute.assert_called_once()
 
-    def test_methods_are_class_methods(self, mock_memory_table):
+    def test_methods_are_class_methods(self):
         """Test that all public methods are class methods"""
         methods_to_check = [
             'get_session_context',
@@ -371,16 +371,9 @@ class TestPGMemoryClient:
             # Methods should be callable from the class directly
             assert callable(method), f"Method {method_name} should be callable"
 
-    @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.select')
-    @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.desc')
     @patch('agentic_platform.service.memory_gateway.client.memory.pg_memory_client.read_db')
-    def test_get_memories_handles_agent_id_conversion(self, mock_read_db, mock_desc, mock_select, mock_memory_table):
+    def test_get_memories_handles_agent_id_conversion(self, mock_read_db):
         """Test that get_memories properly handles agent_id string to UUID conversion"""
-        # Setup mock select to return the mocked memory table
-        mock_select.return_value = MagicMock()
-        mock_memory_table.return_value = self.mock_memory_table
-        mock_desc.return_value = MagicMock()  # Mock the desc function
-        
         # Setup mock database response
         mock_conn = MagicMock()
         mock_read_db.connect.return_value.__enter__.return_value = mock_conn

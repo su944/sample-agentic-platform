@@ -1,6 +1,7 @@
 import logging
 from functools import wraps
 from fastapi import HTTPException
+from agentic_platform.core.context.request_context import get_tenant_context
 
 def handle_exceptions(status_code=500, error_prefix="Error"):
     """
@@ -15,8 +16,13 @@ def handle_exceptions(status_code=500, error_prefix="Error"):
         async def wrapper(*args, **kwargs):
             try:
                 return await func(*args, **kwargs)
+            except HTTPException:
+                raise
             except Exception as e:
-                logging.exception(f"{error_prefix}")
+                if get_tenant_context() is not None:
+                    logging.error("%s (%s)", error_prefix, type(e).__name__)
+                    raise HTTPException(status_code=status_code, detail=error_prefix) from None
+                logging.exception("%s", error_prefix)
                 raise HTTPException(
                     status_code=status_code, 
                     detail=f"{error_prefix}: {str(e)}"

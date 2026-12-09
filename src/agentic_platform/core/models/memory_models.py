@@ -161,6 +161,7 @@ class SessionContext(BaseModel):
     system_prompt: Optional[str] = None
     # You can pass graph checkpoints here.
     session_metadata: Optional[Dict[str, Any]] = None
+    revision: Optional[int] = Field(default=None, ge=1)
     
     def add_message(self, message: Message) -> None:
         self.messages.append(message)
@@ -189,6 +190,7 @@ class Memory(BaseModel):
     
 
 class GetSessionContextRequest(BaseModel):
+    require_revision: bool = False
     user_id: Optional[str] = None
     session_id: Optional[str] = None
 
@@ -197,6 +199,7 @@ class GetSessionContextResponse(BaseModel):
 
 class UpsertSessionContextRequest(BaseModel):
     session_context: SessionContext
+    expected_revision: Optional[int] = Field(default=None, ge=0)
     
 class UpsertSessionContextResponse(BaseModel):
     session_context: SessionContext
@@ -228,3 +231,12 @@ class CreateMemoryRequest(BaseModel):
     
 class CreateMemoryResponse(BaseModel):
     memory: Memory
+
+
+class DeleteMemoryRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=256)
+    memory_id: str = Field(min_length=1, max_length=256)
+
+
+class DeleteMemoryResponse(BaseModel):
+    deleted: bool
